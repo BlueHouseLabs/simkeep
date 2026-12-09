@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "simkeep"
+dynamic = ["version"]
+description = "Keeps a Mac's iOS simulator runtimes and simulators the way a rules file says"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["ios", "simulator", "xcode", "simctl"]
+classifiers = [
+    "Environment :: Console",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Testing",
+]
+
+[project.scripts]
+simkeep = "simkeep.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/bluehouselabs/simkeep"
+Issues = "https://github.com/bluehouselabs/simkeep/issues"
+
+[tool.setuptools]
+packages = ["simkeep"]
+
+[tool.setuptools.package-data]
+simkeep = ["rules.example.toml"]
+
+[tool.setuptools.dynamic]
+version = { attr = "simkeep.__version__" }

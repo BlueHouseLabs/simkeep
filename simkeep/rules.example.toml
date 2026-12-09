@@ -1,0 +1,56 @@
+# simkeep rules: which iOS runtimes and simulators this Mac keeps.
+# `simkeep plan` shows what they would change; `simkeep apply` does it.
+
+[runtimes]
+keep = "latest-per-major"   # each major iOS on Apple's newest final release of it
+min_ios = 17                # every major from this one up to the newest installed Xcode's SDK
+                            # (set it to your app's minimum iOS; `simkeep init` starts at the oldest installed)
+downloads = "ask"          # auto: fetch missing runtimes in the background; ask: wait for your OK
+also_keep = []              # runtime builds kept regardless, e.g. a device-specific build
+
+# Saved (permanent) simulators: yours, holding data you set up, with plain
+# names (no [Role] or [Tmp]); always exist, on the runtime named here
+# (latest | oldest | 18 | 18.5). `simkeep sim adopt <name>` adds one,
+# `simkeep sim rename <old> <new>` renames one with its rule.
+# on_update: what happens when that runtime moves on (an Xcode update):
+#   ask      - create it on the new runtime and delete the old one, after your OK
+#   recreate - the same, without asking (app data on it is not carried over)
+#   pin      - stay where it is; its runtime is kept for it
+#
+# [[permanent]]
+# name = "QA Phone (iPhone 17)"
+# device = "iPhone 17"
+# runtime = "latest"
+# on_update = "ask"
+
+[roles]
+# Generated simulators named "[Role] <role> (<model>)", picked for what they
+# test: size, Face ID or Touch ID, the foldable. No OS in the name: Xcode adds
+# "(26.5)" when a name repeats on another OS. Created, renamed and replaced
+# automatically when a runtime or new hardware changes the pick.
+# Roles: daily-phone (newest "iPhone N Pro"), daily-ipad (newest "iPad (...)"),
+# smallest-phone, smallest-faceid-phone, narrowest-phone, largest-phone,
+# foldable, smallest-ipad, largest-ipad.
+latest = ["daily-phone", "smallest-phone", "smallest-faceid-phone", "largest-phone", "foldable",
+          "daily-ipad", "smallest-ipad", "largest-ipad"]
+# On the latest runtime of every other kept major.
+older = ["smallest-phone", "largest-phone", "smallest-ipad", "largest-ipad"]
+
+[ephemeral]
+# `simkeep sim new` makes "[Tmp] <owner> (<model>)" for a script or an agent, owned by
+# the git worktree (or folder) it ran in; deleted once that folder is gone or after
+# max_idle_days unused. default_device: a device type name, or "" for the device that
+# fills the daily-phone role.
+default_device = ""
+max_idle_days = 3
+
+[unmanaged]
+# Simulators outside these rules (including the set Xcode creates for each
+# new runtime): "report", or "delete-never-used" to delete the never-booted ones.
+policy = "report"
+
+[clones]
+max_age_hours = 24      # Xcode's parallel-test clones left by killed runs
+
+[previews]
+max_idle_days = 7       # Xcode Previews simulators
