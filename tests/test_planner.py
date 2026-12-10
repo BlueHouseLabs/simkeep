@@ -3,7 +3,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 from simkeep.model import Device, DeviceType, Inventory, Runtime, short_model
-from simkeep.planner import kept_builds, pick_role, plan, resolve
+from simkeep.planner import owned_by, kept_builds, pick_role, plan, resolve
 from simkeep.rules import Permanent, Rules, parse
 from simkeep.state import State
 
@@ -305,6 +305,33 @@ class Throwaways(unittest.TestCase):
                       if a.kind == "device_rename")
         self.assertEqual(rename.args["name"], "[Tmp] review-1 (iPhone 17)")
 
+    def booted_for(self, hours, busy=False, rules=None):
+        tmp = device("[Tmp] x (iPhone 17)", R272, state="Booted", last_used=NOW - timedelta(hours=hours))
+        state = State({"ephemeral": {tmp.udid: {"owner": "/here"}}})
+        p = plan(inv([tmp], busy={tmp.udid} if busy else set()), rules or RULES, state, path_exists=lambda p: True)
+        return tmp, [a for a in p.actions if a.id == f"shutdown:{tmp.udid}"]
+
+    def test_booted_longer_than_the_limit_and_unused_it_is_shut_down_not_deleted(self):
+        tmp, shutdowns = self.booted_for(5)
+        self.assertEqual([(a.kind, a.needs_approval) for a in shutdowns], [("device_shutdown", False)])
+
+    def test_booted_a_short_while_it_stays_up(self):
+        self.assertEqual(self.booted_for(1)[1], [])
+
+    def test_booted_long_but_used_by_a_running_process_it_stays_up(self):
+        self.assertEqual(self.booted_for(5, busy=True)[1], [])
+
+    def test_zero_turns_the_limit_off(self):
+        rules = Rules(min_major=17, roles_latest=(), roles_older=(), ephemeral_max_booted_hours=0)
+        self.assertEqual(self.booted_for(50, rules=rules)[1], [])
+
+    def test_owned_by_finds_a_worktrees_throwaways_only(self):
+        mine = device("[Tmp] a (iPhone 17)", R272)
+        other = device("[Tmp] b (iPhone 17)", R272)
+        saved = device("QA", R272)
+        state = State({"ephemeral": {mine.udid: {"owner": "/w/a"}, other.udid: {"owner": "/w/b"}}})
+        self.assertEqual(owned_by([mine, other, saved], state, "/w/a"), [mine])
+
     def test_an_idle_one_is_never_reaped_while_booted(self):
         tmp = device("[Tmp] x (iPhone 17)", R272, state="Booted", last_used=NOW - timedelta(days=10))
         state = State({"ephemeral": {tmp.udid: {"owner": "/here"}}})
@@ -392,3 +419,15 @@ class SavedNames(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BootedHeadline(unittest.TestCase):
+    def test_counts_throwaways_and_the_rest(self):
+        from simkeep.cli import booted_headline
+        tmp = device("[Tmp] a (iPhone 17)", R272, state="Booted")
+        role = device("[Role] Daily Phone (iPhone 17)", R272, state="Booted")
+        off = device("QA", R272)
+        kinds = {tmp.udid: "ephemeral", role.udid: "role", off.udid: "permanent"}
+        self.assertEqual(booted_headline(inv([tmp, role, off]), kinds),
+                         "Booted now: 2 (1 throwaway, 1 other); `simkeep sim ls --booted` lists them.")
+        self.assertIsNone(booted_headline(inv([off]), kinds))

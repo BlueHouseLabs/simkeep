@@ -44,6 +44,9 @@ older = ["smallest-phone", "largest-phone", "smallest-ipad", "largest-ipad"]
 # time, or "" for the daily-phone role.
 default_device = ""
 max_idle_days = 3
+# A throwaway booted longer than this with nothing using it is shut down (not deleted)
+# by the next run; 0 never shuts one down.
+max_booted_hours = 4
 # Boot each new one and enroll Face ID / Touch ID (`sim new --no-biometrics` skips it).
 # Enrollment is lost on shutdown: `simkeep sim boot <udid>` boots and enrolls again.
 enroll_biometrics = true

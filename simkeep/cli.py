@@ -20,7 +20,7 @@ from .model import (
     ios_range,
     short_model,
 )
-from .planner import Plan, kept_builds, permanent_rule_for, pick_role, plan as make_plan, resolve, role_targets, types_on
+from .planner import Plan, kept_builds, owned_by, permanent_rule_for, pick_role, plan as make_plan, resolve, role_targets, types_on
 from .state import State, log, run_lock, state_dir
 
 EXAMPLE = Path(__file__).resolve().parent / "rules.example.toml"
@@ -237,6 +237,9 @@ def cmd_status(args) -> int:
     xcode_text = ", ".join(f"{x.version} ({x.build}){'*' if x.selected else ''}" for x in inv.xcodes) \
         or f"{inv.xcode_build or '?'}"
     print(f"Free space: {_gb(executor.free_bytes())}   Xcode {xcode_text}")
+    headline = booted_headline(inv, p.kinds)
+    if headline:
+        print(headline)
     print("\nRuntimes:")
     for runtime in sorted(inv.runtimes, key=lambda r: (r.version, r.build)):
         mark = "keep" if runtime.build in p.kept_builds else "drop"
@@ -465,10 +468,18 @@ def cmd_pools(args) -> int:
 
 
 def cmd_sim_rm(args) -> int:
-    devices = [d for d in inventory.devices("default") if args.target in (d.udid, d.name)]
-    if not devices:
-        print(f"no simulator '{args.target}'", file=sys.stderr)
-        return 2
+    if args.target is None:
+        # Return every throwaway this worktree (or --owner) made.
+        owner = _owner(args.owner)
+        devices = owned_by(inventory.devices("default"), State.load(), owner)
+        if not devices:
+            print(f"no throwaway simulators owned by {owner}")
+            return 0
+    else:
+        devices = [d for d in inventory.devices("default") if args.target in (d.udid, d.name)]
+        if not devices:
+            print(f"no simulator '{args.target}'", file=sys.stderr)
+            return 2
     for device in devices:
         if not device.name.startswith((EPHEMERAL_PREFIX, *LEGACY_EPHEMERAL_PREFIXES)) and not args.force:
             print(f"{device.name} is not a throwaway simulator; add --force to delete it", file=sys.stderr)
@@ -489,7 +500,9 @@ def cmd_sim_ls(args) -> int:
         if device.set != "default":
             continue
         kind = p.kinds[device.udid]
-        if kind not in ("permanent", "role", "ephemeral") and not args.all:
+        if kind not in ("permanent", "role", "ephemeral") and not args.all and not args.booted:
+            continue
+        if args.booted and not device.booted:
             continue
         runtime = inv.active_runtime(device.runtime_id)
         rows.append({
@@ -501,9 +514,38 @@ def cmd_sim_ls(args) -> int:
     if args.json:
         print(json.dumps(rows, indent=2, ensure_ascii=False))
         return 0
+    if args.booted:
+        if not rows:
+            print("No simulators are booted.")
+            return 0
+        print(f"{len(rows)} booted:")
+        for row, device in sorted(((r, d) for r in rows for d in inv.devices if d.udid == r["udid"]),
+                                  key=lambda pair: pair[0]["name"]):
+            up = f"up {_hours(inv.now - device.last_used)}" if device.last_used else ""
+            owner = f"  owner {row['owner']}" if row["owner"] else ""
+            print(f"  {row['kind']:10} {row['udid']}  {row['name']:60} {up}{owner}")
+        print("\nReturn a throwaway with `simkeep sim rm <udid>` (shut down and deleted); "
+              "`xcrun simctl shutdown <udid>` stops any simulator.")
+        return 0
     for row in sorted(rows, key=lambda r: (r["kind"], r["name"])):
         print(f"  {row['kind']:10} {row['udid']}  {row['name']:60} {row['runtime'] or '?':24} {row['state']}")
     return 0
+
+
+def _hours(delta) -> str:
+    hours = delta.total_seconds() / 3600
+    return f"{hours * 60:.0f} min" if hours < 1 else f"{hours:.1f} h"
+
+
+def booted_headline(inv, kinds: dict[str, str]) -> str | None:
+    """One line on what is running, for `simkeep status`."""
+    booted = [d for d in inv.devices if d.set == "default" and d.booted]
+    if not booted:
+        return None
+    throwaway = sum(1 for d in booted if kinds.get(d.udid) == "ephemeral")
+    other = len(booted) - throwaway
+    parts = ([f"{throwaway} throwaway"] if throwaway else []) + ([f"{other} other"] if other else [])
+    return f"Booted now: {len(booted)} ({', '.join(parts)}); `simkeep sim ls --booted` lists them."
 
 
 _GENERATED = (ROLE_PREFIX, EPHEMERAL_PREFIX, *LEGACY_ROLE_PREFIXES, *LEGACY_EPHEMERAL_PREFIXES)
@@ -687,11 +729,13 @@ def build_parser() -> argparse.ArgumentParser:
     boot.add_argument("--force", action="store_true", help="also boot a simulator that is not throwaway")
     boot.set_defaults(func=cmd_sim_boot)
     rm = sim.add_parser("rm", help="delete a throwaway simulator now")
-    rm.add_argument("target", help="udid or name")
+    rm.add_argument("target", nargs="?", help="udid or name; omit to return every throwaway this worktree made")
+    rm.add_argument("--owner", help="with no target: the worktree or folder whose throwaways to return")
     rm.add_argument("--force", action="store_true", help="also delete a simulator that is not throwaway")
     rm.set_defaults(func=cmd_sim_rm)
     ls = sim.add_parser("ls", help="managed simulators")
     ls.add_argument("--all", action="store_true", help="include simulators outside the rules")
+    ls.add_argument("--booted", action="store_true", help="only the booted ones, with owner and uptime")
     ls.add_argument("--json", action="store_true")
     ls.set_defaults(func=cmd_sim_ls)
     adopt = sim.add_parser("adopt", help="make an existing simulator saved (permanent): adds it to the rules")

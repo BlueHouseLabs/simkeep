@@ -50,6 +50,8 @@ class RulesFile(unittest.TestCase):
     def test_defaults(self):
         rules = parse({})
         self.assertTrue(rules.enroll_biometrics)
+        self.assertEqual(rules.ephemeral_max_booted_hours, 4)
+        self.assertEqual(parse({"ephemeral": {"max_booted_hours": 0}}).ephemeral_max_booted_hours, 0)
         self.assertEqual(rules.pools, DEFAULT_POOLS)
 
     def test_pools_add_to_and_replace_the_defaults(self):

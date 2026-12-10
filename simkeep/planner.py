@@ -37,6 +37,7 @@ ORDER = {
     "device_create": 10,
     "device_move": 15,
     "device_rename": 20,
+    "device_shutdown": 25,
     "device_delete": 30,
     "dir_remove": 35,
     "runtime_delete": 60,
@@ -125,6 +126,11 @@ def runtime_targets(inv: Inventory, rules: Rules, notes: list[str] | None = None
         if current is None or (entry.version, entry.build) > (current.version, current.build):
             targets[entry.major] = entry
     return targets
+
+
+def owned_by(devices: list[Device], state: State, owner: str) -> list[Device]:
+    """The throwaway simulators a worktree (or folder) made."""
+    return [d for d in devices if d.set == "default" and state.ephemeral.get(d.udid, {}).get("owner") == owner]
 
 
 def kept_builds(inv: Inventory, rules: Rules, notes: list[str] | None = None) -> set[str]:
@@ -529,6 +535,7 @@ def plan(
 
     # Throwaway simulators: gone with their worktree, or after idling.
     idle_limit = timedelta(days=rules.ephemeral_max_idle_days)
+    booted_limit = timedelta(hours=rules.ephemeral_max_booted_hours) if rules.ephemeral_max_booted_hours > 0 else None
     for device in default:
         if kinds[device.udid] != "ephemeral":
             continue
@@ -548,6 +555,19 @@ def plan(
                 auto_deleted.add(device.udid)
             else:
                 delete(device, f"its worktree is gone ({owner})")
+        elif (device.booted and device.udid not in inv.busy and booted_limit and device.last_used
+              and inv.now - device.last_used > booted_limit):
+            # simctl's lastUsedAt is the boot time while booted. Shut down only:
+            # deleting still waits for the owner to go or the idle limit.
+            hours = (inv.now - device.last_used).total_seconds() / 3600
+            uptime = f"{hours * 60:.0f} min" if hours < 1 else f"{hours:.1f} h"
+            actions.append(Action(
+                id=f"shutdown:{device.udid}",
+                kind="device_shutdown",
+                summary=f"shut down {device.name}",
+                reason=f"booted {uptime} with nothing using it (`simkeep sim boot` brings it back)",
+                args={"udid": device.udid, "name": device.name},
+            ))
         elif last and inv.now - last > idle_limit:
             delete(device, f"unused for {_days(inv.now - last)}")
         elif device.name.startswith(LEGACY_EPHEMERAL_PREFIXES):

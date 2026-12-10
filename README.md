@@ -122,7 +122,7 @@ waits for your OK. Add this to `~/.claude/settings.json`:
 |---|---|---|
 | Role | `[Role] <role> (<model>)` | Generated. `[roles] latest` on the newest runtime, `[roles] older` on every other kept major. Replaced when new hardware or a runtime changes the pick |
 | Saved | a plain name | Yours, holding data. Always exist on their rule's runtime; a move to a new runtime asks first |
-| Throwaway | `[Tmp] <owner> (<model>)` | `simkeep sim new`. Deleted when its owner folder is gone (shut down first if left booted) or after `max_idle_days` unused |
+| Throwaway | `[Tmp] <owner> (<model>)` | `simkeep sim new`, returned with `simkeep sim rm`. Shut down after `max_booted_hours` booted and unused; deleted when its owner folder is gone or after `max_idle_days` unused |
 | Test clones | Xcode's `XCTestDevices` | Deleted a day after a killed parallel test run |
 | Previews | Xcode's Previews set | Deleted after a week unused |
 | Outside the rules | anything else | Reported, or with `delete-never-used`, deleted if never booted |
@@ -160,13 +160,23 @@ prints, with `--json`, the exact `xcodebuild -destination` and fastlane `device`
   Enrollment is lost on every shutdown; `simkeep sim boot <udid>` boots and enrolls again
   (`--no-biometrics` to test the not-enrolled path). Simulators Xcode clones for
   parallel testing boot fresh, so they are not enrolled.
+- **Returning it:** `simkeep sim rm` with no argument shuts down and deletes every
+  throwaway the current worktree made (`--owner PATH` for another folder; a udid or name
+  for just one). The skill has agents do this when their task is done.
+- **What is running:** booted simulators often have no window, so `simkeep status` opens
+  with a count of what is booted and `simkeep sim ls --booted` lists each one with its
+  owner and uptime.
+- **If nobody returns it:** the next run shuts down a throwaway that has been booted
+  longer than `max_booted_hours` (4) with nothing using it, and deletes it once its
+  worktree is gone or after `max_idle_days` (3) unused. `simkeep sim boot <udid>` brings
+  a shut-down one back, enrolled again.
 
 ## What it does on its own, and what waits for you
 
 Without asking, it:
 - creates, renames and deletes role simulators;
 - deletes throwaway simulators whose owner is gone, test clones and stale Previews
-  simulators;
+  simulators, and shuts down throwaways left booted and unused;
 - deletes runtimes the rules don't keep, when none of your simulators are on them;
 - downloads missing runtimes, with `downloads = "auto"`.
 
@@ -227,8 +237,8 @@ simkeep sim new [--device NAME | --role ROLE | --fuzz [POOL] [--seed N]] [--runt
                 [--no-biometrics] [--owner PATH] [--json]
 simkeep sim boot <udid|name> [--no-biometrics] [--force]
 simkeep pools                       the pools --fuzz picks from, and today's devices
-simkeep sim rm <udid|name> [--force]
-simkeep sim ls [--all] [--json]
+simkeep sim rm [<udid|name> [--force] | --owner PATH]   no argument: this worktree's throwaways
+simkeep sim ls [--all | --booted] [--json]
 simkeep sim adopt <name> [--as NAME] [--runtime SPEC] [--on-update ask|recreate|pin]
 simkeep sim rename <old> <new>
 ```

@@ -64,6 +64,7 @@ class Rules:
     roles_older: tuple[str, ...] = ROLES_OLDER  # on every other kept major
     ephemeral_device: str = ""  # a device, a role or "pool:<name>"; empty: the daily-phone role
     ephemeral_max_idle_days: float = 3
+    ephemeral_max_booted_hours: float = 4  # shut a throwaway down after this long booted and unused; 0: never
     enroll_biometrics: bool = True  # `sim new` boots the simulator and enrolls Face ID / Touch ID
     pools: dict[str, tuple[str, ...]] = field(default_factory=lambda: dict(DEFAULT_POOLS))
     unmanaged: str = "report"
@@ -130,6 +131,7 @@ def parse(data: dict) -> Rules:
         roles_older=tuple(r for r in older if r in ROLES),
         ephemeral_device=ephemeral.get("default_device", ""),
         ephemeral_max_idle_days=float(ephemeral.get("max_idle_days", 3)),
+        ephemeral_max_booted_hours=float(ephemeral.get("max_booted_hours", 4)),
         enroll_biometrics=bool(ephemeral.get("enroll_biometrics", True)),
         pools=pools,
         unmanaged=unmanaged,

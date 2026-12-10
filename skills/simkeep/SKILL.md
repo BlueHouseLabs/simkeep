@@ -61,11 +61,22 @@ The JSON gives `udid`, `name`, `runtime`, `owner`, and ready-made targets:
 
 Make one simulator per job and reuse it for the session. It belongs to the current git
 worktree (or `--owner <path>`) and is deleted once that folder is gone or after a few idle
-days. When you are done with it: `simkeep sim rm <udid>`.
+days.
+
+## When your task is done: return your simulator
+
+Before your final report, run `simkeep sim rm` (no argument): it shuts down and deletes
+every throwaway simulator this worktree made. A booted simulator usually has no window,
+so one left running holds memory the user cannot see. Skip it only when the user asked
+you to leave the simulator for them to look at; then say so, with its name.
+
+If your simulator was shut down while you were working (a scheduled run shuts down a
+throwaway booted for hours with nothing using it), `simkeep sim boot <udid>` brings it
+back with Face ID / Touch ID enrolled.
 
 ## Reading is always fine
 
-`simkeep status` (what exists, by kind), `simkeep plan` (what `apply` would change, and
+`simkeep status` (what exists, by kind, and how many are booted), `simkeep sim ls --booted`, `simkeep plan` (what `apply` would change, and
 what waits for the user's OK), `simkeep roles`, `simkeep sim ls`, `simkeep min-ios` (with
 no argument), `simkeep log`. Add `--json` where offered.
 
