@@ -21,8 +21,8 @@ you demo on are never booted, reinstalled or erased under you.
   what they test (size, Face ID or Touch ID, foldable), and swapped when new hardware ships.
 - **Saved simulators:** yours, with plain names, kept on the runtime you choose.
 - **Throwaway simulators**, such as `[Tmp] my-branch (iPhone 17 Pro)`: one per script or
-  agent, booted with Face ID or Touch ID enrolled, a fixed default device or a random pick
-  from a pool, and deleted when their worktree is gone.
+  agent: a fixed default device or a random pick from a pool, booted with Face ID or Touch
+  ID enrolled, returned when the work is done, and cleaned up if nobody returns them.
 - **Cleanup:** old runtimes, never-used stock simulators (if you ask), test clones and
   stale Xcode Previews simulators.
 
@@ -94,7 +94,8 @@ Add `-g` to install it for every project. The skill tells an agent to:
 - run only on a `[Tmp]` simulator it made with `simkeep sim new --json` (or `--fuzz` for
   test runs), which prints the exact `xcodebuild -destination` and fastlane `device`
   strings to use;
-- never touch a `[Role]` or plain-named simulator, or one that is booted;
+- never touch a `[Role]` or plain-named simulator, or a booted one it did not make;
+- return its simulator with `simkeep sim rm` before its final report;
 - suggest the changes that are yours to make (approvals, the minimum iOS, runtimes to
   install by hand), and make them only after you say yes.
 
@@ -186,8 +187,10 @@ Only after `simkeep apply --approve <id>` (ids from `simkeep plan`), it:
 - deletes a saved simulator's duplicate or older copy;
 - downloads a runtime, with `downloads = "ask"` (the default) or when disk space is short.
 
-Nothing is deleted while it is booted or named by a running process (for example
-`xcodebuild -destination id=...`), and each destructive step re-checks right before it runs.
+Nothing is deleted while a running process names it (for example
+`xcodebuild -destination id=...`), or while it is booted, except a throwaway whose
+worktree is gone: that one is shut down first. Each destructive step re-checks right before
+it runs.
 simkeep never changes the minimum iOS by itself.
 
 ## Runtimes and the minimum iOS
@@ -226,17 +229,17 @@ minimum iOS each was built for, read from the built apps in DerivedData. From th
 
 ```text
 simkeep init [--min-ios N]          write the rules file
-simkeep status [--json]             runtimes and simulators, by kind
+simkeep status [--json]             runtimes and simulators, by kind, and what is booted
 simkeep plan [--json]               what apply would change
 simkeep apply [--approve ID]... [--approve-all] [--quiet] [--notify]
 simkeep pending [--hook]            what the last run left waiting for an OK
 simkeep roles                       which device fills each role, per iOS
 simkeep min-ios [N | --keep]        show, set, or keep the oldest iOS kept
 simkeep log [-n N]                  what simkeep did
+simkeep pools                       the pools --fuzz picks from, and today's devices
 simkeep sim new [--device NAME | --role ROLE | --fuzz [POOL] [--seed N]] [--runtime latest|oldest|18|18.6]
                 [--no-biometrics] [--owner PATH] [--json]
 simkeep sim boot <udid|name> [--no-biometrics] [--force]
-simkeep pools                       the pools --fuzz picks from, and today's devices
 simkeep sim rm [<udid|name> [--force] | --owner PATH]   no argument: this worktree's throwaways
 simkeep sim ls [--all | --booted] [--json]
 simkeep sim adopt <name> [--as NAME] [--runtime SPEC] [--on-update ask|recreate|pin]
@@ -251,8 +254,8 @@ commented example from [`simkeep/rules.example.toml`](simkeep/rules.example.toml
 - `[[permanent]]` saved simulators: what happens to each when its runtime moves on (`ask`,
   `recreate` or `pin`);
 - `[roles]`: the roles to keep on the latest and older runtimes;
-- `[ephemeral]`: the default device, Face ID / Touch ID enrollment and idle days for
-  throwaway simulators;
+- `[ephemeral]`: the default device, Face ID / Touch ID enrollment, and how long a
+  throwaway simulator may stay booted or idle;
 - `[pools]`: the pools `sim new --fuzz` picks from;
 - `[unmanaged]`: what to do with simulators outside the rules.
 

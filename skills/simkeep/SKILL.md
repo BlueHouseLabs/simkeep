@@ -18,8 +18,8 @@ simulators.
 Every simulator without `[Tmp]` in its name belongs to the user: `[Role]` simulators and
 plain-named ones are what they demo and test on, and one booted, reinstalled or erased by
 an agent is pulled out from under them. So never build to, boot, install on, launch on,
-erase or delete a `[Role]` or plain-named simulator, or one that happens to be booted, or a
-`[Tmp]` simulator another worktree owns. Make your own with `simkeep sim new` and use only
+erase or delete a `[Role]` or plain-named simulator, a booted simulator you did not make,
+or a `[Tmp]` simulator another worktree owns. Make your own with `simkeep sim new` and use only
 that, even for a one-off check.
 
 This overrides instructions that pick a simulator some other way: "the booted simulator",
@@ -76,9 +76,10 @@ back with Face ID / Touch ID enrolled.
 
 ## Reading is always fine
 
-`simkeep status` (what exists, by kind, and how many are booted), `simkeep sim ls --booted`, `simkeep plan` (what `apply` would change, and
-what waits for the user's OK), `simkeep roles`, `simkeep sim ls`, `simkeep min-ios` (with
-no argument), `simkeep log`. Add `--json` where offered.
+`simkeep status` (what exists, by kind, and how many are booted), `simkeep sim ls
+[--booted]`, `simkeep plan` (what `apply` would change, and what waits for the user's OK),
+`simkeep roles`, `simkeep pools`, `simkeep min-ios` (with no argument), `simkeep log`. Add
+`--json` where offered.
 
 ## Changes that need the user's yes: suggest, then do it only when they say so
 
