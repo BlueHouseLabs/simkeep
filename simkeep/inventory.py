@@ -78,8 +78,13 @@ def parse_busy(ps_output: str, me: int) -> set[str]:
     found: set[str] = set()
     for pid, (_, command) in rows.items():
         if pid not in mine and command not in own_commands:
-            found.update(UUID.findall(command))
+            # A booted simulator's own processes (launchd_sim) name it by its data
+            # folder; that is the simulator running, not something using it.
+            found.update(UUID.findall(_OWN_FOLDER.sub("", command)))
     return found
+
+
+_OWN_FOLDER = re.compile(r"/CoreSimulator/Devices/[0-9A-Fa-f-]{36}(?=/|\s|$)")
 
 
 def devicetypes() -> dict[str, DeviceType]:

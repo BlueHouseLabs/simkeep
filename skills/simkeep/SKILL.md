@@ -30,7 +30,8 @@ command line.
 
 ## Getting your simulator
 
-    simkeep sim new --json                                # the daily-phone role's model, latest iOS
+    simkeep sim new --json                                # the default device, latest iOS
+    simkeep sim new --fuzz --json                         # a random phone from the phone pool
     simkeep sim new --role smallest-faceid-phone --json   # a copy of a role's model
     simkeep sim new --role largest-ipad --runtime 18 --json
     simkeep sim new --device "iPhone 17 Pro" --json
@@ -39,6 +40,18 @@ Roles: daily-phone, smallest-phone, smallest-faceid-phone, narrowest-phone, larg
 foldable, daily-ipad, smallest-ipad, largest-ipad (`simkeep roles` shows today's pick per
 iOS). `--runtime` takes `latest`, `oldest`, a major (`18`) or a version (`18.6`); only the
 runtimes the rules keep are available.
+
+For a test run where the task names no device, use `--fuzz` (`--fuzz ipad` for iPad work):
+simkeep picks a random model from a pool (by default the daily, smallest, smallest Face ID
+and largest phones), so runs meet different screens and Face ID or Touch ID. Say in your
+report which device was picked and its seed (the JSON's `picked`); `--fuzz <pool> --seed
+<seed>` gets the same device again to reproduce a failure. Use the default or a named
+device for screenshots and for reproducing a reported bug. `simkeep pools` lists the pools.
+
+A new simulator is booted with Face ID or Touch ID enrolled (the JSON's `biometrics`), so
+LocalAuthentication reports biometrics available. Enrollment is lost when it shuts down:
+before testing biometrics on one that was shut down or rebooted, run `simkeep sim boot
+<udid>`. To test the not-enrolled path, `simkeep sim boot <udid> --no-biometrics`.
 
 The JSON gives `udid`, `name`, `runtime`, `owner`, and ready-made targets:
 - xcodebuild: `-destination '<destination>'` (`platform=iOS Simulator,id=<udid>`)

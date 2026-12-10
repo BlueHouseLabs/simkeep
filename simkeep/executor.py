@@ -151,6 +151,12 @@ def run_action(action: Action, plan: Plan, result: Result) -> str:
         inventory.simctl("rename", args["udid"], args["name"])
         return "renamed"
     if kind == "device_delete":
+        if args.get("shutdown"):
+            # A throwaway left booted: only a running process keeps it.
+            if args["udid"] in inventory.busy_udids():
+                raise SkipAction(f"{args['name']} is used by a running process")
+            inventory.simctl("shutdown", args["udid"], check=False)
+            _snapshot.invalidate()
         why = _in_use({args["udid"]})
         if why:
             raise SkipAction(why)

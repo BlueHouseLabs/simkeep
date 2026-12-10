@@ -39,10 +39,22 @@ older = ["smallest-phone", "largest-phone", "smallest-ipad", "largest-ipad"]
 [ephemeral]
 # `simkeep sim new` makes "[Tmp] <owner> (<model>)" for a script or an agent, owned by
 # the git worktree (or folder) it ran in; deleted once that folder is gone or after
-# max_idle_days unused. default_device: a device type name, or "" for the device that
-# fills the daily-phone role.
+# max_idle_days unused (or, left booted, shut down and deleted once that folder is gone).
+# default_device: a device type name, a role, "pool:<name>" for a random pick every
+# time, or "" for the daily-phone role.
 default_device = ""
 max_idle_days = 3
+# Boot each new one and enroll Face ID / Touch ID (`sim new --no-biometrics` skips it).
+# Enrollment is lost on shutdown: `simkeep sim boot <udid>` boots and enrolls again.
+enroll_biometrics = true
+
+[pools]
+# `simkeep sim new --fuzz <pool>` picks one entry at random, so tests meet different
+# screens and biometrics; `--seed` repeats a pick. Entries: a role or a device type
+# name, optionally on a runtime ("smallest-phone@18"). Listed here, a pool replaces the
+# built-in one of that name; `simkeep pools` shows today's devices.
+# phone = ["daily-phone", "smallest-phone", "smallest-faceid-phone", "largest-phone"]
+# ipad = ["daily-ipad", "smallest-ipad", "largest-ipad"]
 
 [unmanaged]
 # Simulators outside these rules (including the set Xcode creates for each

@@ -275,6 +275,20 @@ class Throwaways(unittest.TestCase):
         p = plan(inv([tmp]), RULES, state, path_exists=lambda path: False)
         self.assertIn(f"delete:{tmp.udid}", ids(p, approval=False))
 
+    def test_left_booted_with_its_worktree_gone_it_is_shut_down_and_deleted(self):
+        tmp = device("[Tmp] review-1 (iPhone 17)", R272, last_used=NOW, state="Booted")
+        state = State({"ephemeral": {tmp.udid: {"owner": "/gone"}}})
+        p = plan(inv([tmp]), RULES, state, path_exists=lambda path: False)
+        action = next(a for a in p.actions if a.id == f"delete:{tmp.udid}")
+        self.assertFalse(action.needs_approval)
+        self.assertTrue(action.args.get("shutdown"))
+
+    def test_left_booted_but_used_by_a_running_process_it_waits(self):
+        tmp = device("[Tmp] review-1 (iPhone 17)", R272, last_used=NOW, state="Booted")
+        state = State({"ephemeral": {tmp.udid: {"owner": "/gone"}}})
+        p = plan(inv([tmp], busy={tmp.udid}), RULES, state, path_exists=lambda path: False)
+        self.assertNotIn(f"delete:{tmp.udid}", ids(p))
+
     def test_kept_while_its_worktree_exists_and_it_is_used(self):
         tmp = device("[tmp] review-1 · iPhone 17", R272, last_used=NOW - timedelta(hours=2))
         state = State({"ephemeral": {tmp.udid: {"owner": "/here"}}})
@@ -291,10 +305,10 @@ class Throwaways(unittest.TestCase):
                       if a.kind == "device_rename")
         self.assertEqual(rename.args["name"], "[Tmp] review-1 (iPhone 17)")
 
-    def test_never_reaped_while_booted(self):
-        tmp = device("[tmp] x · iPhone 17", R272, state="Booted")
-        state = State({"ephemeral": {tmp.udid: {"owner": "/gone"}}})
-        self.assertNotIn(f"delete:{tmp.udid}", ids(plan(inv([tmp]), RULES, state, path_exists=lambda p: False)))
+    def test_an_idle_one_is_never_reaped_while_booted(self):
+        tmp = device("[Tmp] x (iPhone 17)", R272, state="Booted", last_used=NOW - timedelta(days=10))
+        state = State({"ephemeral": {tmp.udid: {"owner": "/here"}}})
+        self.assertNotIn(f"delete:{tmp.udid}", ids(plan(inv([tmp]), RULES, state, path_exists=lambda p: True)))
 
 
 class Cleanup(unittest.TestCase):

@@ -536,7 +536,18 @@ def plan(
         owner = info.get("owner")
         last = device.last_used or _parse_time(info.get("created")) or device.modified
         if owner and not path_exists(owner):
-            delete(device, f"its worktree is gone ({owner})")
+            if device.booted and device.udid not in inv.busy:
+                # Left booted by whoever made it; nothing runs on it now.
+                actions.append(Action(
+                    id=f"delete:{device.udid}",
+                    kind="device_delete",
+                    summary=f"shut down and delete {device.name}",
+                    reason=f"its worktree is gone ({owner})",
+                    args={"udid": device.udid, "set": device.set, "name": device.name, "shutdown": True},
+                ))
+                auto_deleted.add(device.udid)
+            else:
+                delete(device, f"its worktree is gone ({owner})")
         elif last and inv.now - last > idle_limit:
             delete(device, f"unused for {_days(inv.now - last)}")
         elif device.name.startswith(LEGACY_EPHEMERAL_PREFIXES):

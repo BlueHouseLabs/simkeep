@@ -208,6 +208,11 @@ class Busy(unittest.TestCase):
               f"201 100 {shell}\n202 201 {shell}\n")
         self.assertEqual(parse_busy(ps, 200), set())
 
+    def test_the_simulators_own_processes_do_not(self):
+        ps = (f"100 1 launchd_sim /Users/x/Library/Developer/CoreSimulator/Devices/{self.U1}/data/var/run/"
+              f"launchd_bootstrap.plist\n200 1 simkeep plan\n")
+        self.assertEqual(parse_busy(ps, 200), set())
+
     def test_another_process_naming_it_still_does(self):
         ps = f"100 1 /bin/zsh -c sleep 1\n200 100 simkeep apply\n300 1 simctl boot {self.U1}\n"
         self.assertEqual(parse_busy(ps, 200), {self.U1})

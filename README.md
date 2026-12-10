@@ -21,7 +21,8 @@ you demo on are never booted, reinstalled or erased under you.
   what they test (size, Face ID or Touch ID, foldable), and swapped when new hardware ships.
 - **Saved simulators:** yours, with plain names, kept on the runtime you choose.
 - **Throwaway simulators**, such as `[Tmp] my-branch (iPhone 17 Pro)`: one per script or
-  agent, deleted when their worktree is gone.
+  agent, booted with Face ID or Touch ID enrolled, a fixed default device or a random pick
+  from a pool, and deleted when their worktree is gone.
 - **Cleanup:** old runtimes, never-used stock simulators (if you ask), test clones and
   stale Xcode Previews simulators.
 
@@ -90,8 +91,9 @@ npx skills add bluehouselabs/simkeep
 
 Add `-g` to install it for every project. The skill tells an agent to:
 
-- run only on a `[Tmp]` simulator it made with `simkeep sim new --json`, which prints the
-  exact `xcodebuild -destination` and fastlane `device` strings to use;
+- run only on a `[Tmp]` simulator it made with `simkeep sim new --json` (or `--fuzz` for
+  test runs), which prints the exact `xcodebuild -destination` and fastlane `device`
+  strings to use;
 - never touch a `[Role]` or plain-named simulator, or one that is booted;
 - suggest the changes that are yours to make (approvals, the minimum iOS, runtimes to
   install by hand), and make them only after you say yes.
@@ -120,7 +122,7 @@ waits for your OK. Add this to `~/.claude/settings.json`:
 |---|---|---|
 | Role | `[Role] <role> (<model>)` | Generated. `[roles] latest` on the newest runtime, `[roles] older` on every other kept major. Replaced when new hardware or a runtime changes the pick |
 | Saved | a plain name | Yours, holding data. Always exist on their rule's runtime; a move to a new runtime asks first |
-| Throwaway | `[Tmp] <owner> (<model>)` | `simkeep sim new`. Deleted when its owner folder is gone or after `max_idle_days` unused |
+| Throwaway | `[Tmp] <owner> (<model>)` | `simkeep sim new`. Deleted when its owner folder is gone (shut down first if left booted) or after `max_idle_days` unused |
 | Test clones | Xcode's `XCTestDevices` | Deleted a day after a killed parallel test run |
 | Previews | Xcode's Previews set | Deleted after a week unused |
 | Outside the rules | anything else | Reported, or with `delete-never-used`, deleted if never booted |
@@ -136,6 +138,28 @@ Roles: `daily-phone` (the newest "iPhone N Pro"), `daily-ipad` (the newest "iPad
 `smallest-ipad`, `largest-ipad`. Size is screen area in points, and a tie goes to the
 newer model. When one device fills several roles, they share a simulator ("Smallest Phone
 + Narrowest Phone"). `simkeep roles` shows each pick per iOS version.
+
+## Throwaway simulators for tests and agents
+
+`simkeep sim new` makes a simulator owned by the current git worktree (or `--owner`) and
+prints, with `--json`, the exact `xcodebuild -destination` and fastlane `device` strings.
+
+- **The default device** is `[ephemeral] default_device`: a device type name (`"iPhone 17
+  Pro"`), a role (`"smallest-faceid-phone"`), or empty for the `daily-phone` role.
+  `--device` and `--role` pick another for one call.
+- **Fuzzing:** `simkeep sim new --fuzz` picks at random from the `phone` pool (the daily,
+  smallest, smallest Face ID and largest phones), so test runs meet different screen sizes
+  and both Face ID and Touch ID over time. `--fuzz ipad` uses the iPad pool. The pick and
+  its seed are printed, and `--fuzz phone --seed 42` repeats a pick to reproduce a failure.
+  Pools are made of roles, so they follow new hardware. Define your own in `[pools]` (an
+  entry can name a runtime: `"smallest-phone@18"`), list them with `simkeep pools`, and
+  set `default_device = "pool:phone"` to fuzz on every `sim new`.
+- **Face ID and Touch ID:** a new simulator is booted and enrolled, so
+  LocalAuthentication reports biometrics as available. `--no-biometrics` leaves it shut
+  down and not enrolled, and `enroll_biometrics = false` turns this off for good.
+  Enrollment is lost on every shutdown; `simkeep sim boot <udid>` boots and enrolls again
+  (`--no-biometrics` to test the not-enrolled path). Simulators Xcode clones for
+  parallel testing boot fresh, so they are not enrolled.
 
 ## What it does on its own, and what waits for you
 
@@ -199,7 +223,10 @@ simkeep pending [--hook]            what the last run left waiting for an OK
 simkeep roles                       which device fills each role, per iOS
 simkeep min-ios [N | --keep]        show, set, or keep the oldest iOS kept
 simkeep log [-n N]                  what simkeep did
-simkeep sim new [--device NAME | --role ROLE] [--runtime latest|oldest|18|18.6] [--owner PATH] [--json]
+simkeep sim new [--device NAME | --role ROLE | --fuzz [POOL] [--seed N]] [--runtime latest|oldest|18|18.6]
+                [--no-biometrics] [--owner PATH] [--json]
+simkeep sim boot <udid|name> [--no-biometrics] [--force]
+simkeep pools                       the pools --fuzz picks from, and today's devices
 simkeep sim rm <udid|name> [--force]
 simkeep sim ls [--all] [--json]
 simkeep sim adopt <name> [--as NAME] [--runtime SPEC] [--on-update ask|recreate|pin]
@@ -214,7 +241,9 @@ commented example from [`simkeep/rules.example.toml`](simkeep/rules.example.toml
 - `[[permanent]]` saved simulators: what happens to each when its runtime moves on (`ask`,
   `recreate` or `pin`);
 - `[roles]`: the roles to keep on the latest and older runtimes;
-- `[ephemeral]`: the default device and idle days for throwaway simulators;
+- `[ephemeral]`: the default device, Face ID / Touch ID enrollment and idle days for
+  throwaway simulators;
+- `[pools]`: the pools `sim new --fuzz` picks from;
 - `[unmanaged]`: what to do with simulators outside the rules.
 
 ## Files and privacy

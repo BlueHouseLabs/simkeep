@@ -10,7 +10,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import __version__, executor, inventory, projects, rules as rules_mod
+from . import __version__, biometrics, executor, inventory, picker, projects, rules as rules_mod
 from .model import (
     EPHEMERAL_PREFIX,
     LEGACY_EPHEMERAL_PREFIXES,
@@ -346,34 +346,25 @@ def cmd_sim_new(args) -> int:
     rules = rules_mod.load()
     inv = inventory.collect()
     kept = kept_builds(inv, rules)
-    spec = args.runtime or "latest"
-    if args.role:
-        base = resolve(spec, inv, kept)
-        if base is None:
-            print(f"no kept runtime matches '{spec}'", file=sys.stderr)
+    target = args.role or args.device or rules.ephemeral_device or "daily-phone"
+    pool = args.fuzz or (target[len("pool:"):] if target.startswith("pool:") else None)
+    picked = None
+    if pool:
+        entries = rules.pools.get(pool)
+        if not entries:
+            print(f"no pool named '{pool}' (pools: {', '.join(sorted(rules.pools))})", file=sys.stderr)
             return 2
-        _, types = types_on(base, inv, kept)
-        devicetype = pick_role(args.role, types)
-        if devicetype is None:
-            print(f"no device fits '{args.role}' on {base.label}", file=sys.stderr)
-            return 2
-    else:
-        name = args.device or rules.ephemeral_device
-        if name:
-            devicetype = inv.type_named(name)
-        else:
-            base = resolve(spec, inv, kept)
-            devicetype = pick_role("daily-phone", types_on(base, inv, kept)[1]) if base else None
-            name = "the daily-phone role"
-        if devicetype is None:
-            print(f"no device type for {name}", file=sys.stderr)
-            return 2
-    runtime = resolve(spec, inv, kept, devicetype.identifier)
-    if runtime is None:
-        print(f"no kept runtime matches '{spec}' for {devicetype.name}", file=sys.stderr)
+        seed = args.seed if args.seed is not None else picker.new_seed()
+        target = picker.choose(entries, seed)
+        picked = {"pool": pool, "entry": target, "seed": seed}
+    name_part, entry_runtime = picker.parse_entry(target)
+    try:
+        devicetype, runtime, role = picker.resolve_target(name_part, args.runtime or entry_runtime, inv, kept)
+    except LookupError as error:
+        print(error, file=sys.stderr)
         return 2
     owner = _owner(args.owner)
-    base_name = tmp_name_for(Path(owner).name, devicetype.name, args.role)
+    base_name = tmp_name_for(Path(owner).name, devicetype.name, role if (args.role or picked) else None)
     taken = {d.name for d in inv.devices if d.set == "default"}
     name, n = base_name, 2
     while name in taken:
@@ -381,7 +372,13 @@ def cmd_sim_new(args) -> int:
     udid = inventory.simctl("create", name, devicetype.identifier, runtime.identifier).stdout.strip()
     created = datetime.now(timezone.utc).isoformat(timespec="seconds")
     State.update(lambda s: s.ephemeral.__setitem__(udid, {"owner": owner, "created": created, "name": name}))
-    log("sim-new", udid=udid, name=name, owner=owner)
+    log("sim-new", udid=udid, name=name, owner=owner, **({"picked": picked} if picked else {}))
+    enroll = rules.enroll_biometrics and not args.no_biometrics
+    booted = bool(enroll and devicetype.biometric)
+    if booted:
+        biometrics = _boot_and_enroll(udid, devicetype, enroll)
+    else:
+        biometrics = "not enrolled" if devicetype.biometric else "none"
     version = ".".join(map(str, runtime.version))
     if args.json:
         print(json.dumps({
@@ -390,10 +387,80 @@ def cmd_sim_new(args) -> int:
             # fastlane's device: option. On no match scan quietly falls back to
             # its default simulator, so pass this exact string.
             "fastlane_device": f"{name} ({version})",
+            "booted": booted and biometrics != "failed",
+            "biometrics": biometrics,
+            **({"picked": picked} if picked else {}),
         }, ensure_ascii=False))
     else:
         print(f"{udid}  {name}  (deleted once {owner} is gone, or after "
               f"{rules.ephemeral_max_idle_days:g} idle days)")
+        if picked:
+            print(f"picked {picked['entry']} from the {pool} pool (again: --fuzz {pool} --seed {picked['seed']})")
+        if booted and biometrics != "failed":
+            print(f"booted; {_BIOMETRY[devicetype.biometric]}: {biometrics} (lost on shutdown: `simkeep sim boot {udid}`)")
+    return 0
+
+
+_BIOMETRY = {"face": "Face ID", "touch": "Touch ID"}
+
+
+def _boot_and_enroll(udid: str, devicetype, enrolled: bool) -> str:
+    """Boot (when needed), set Face ID / Touch ID enrollment; returns the outcome."""
+    try:
+        biometrics.boot(udid)
+        biometrics.set_enrolled(udid, enrolled)
+    except subprocess.CalledProcessError as error:
+        detail = (error.stderr or error.stdout or "").strip().splitlines()
+        print(f"could not boot or enroll {udid}: {detail[-1] if detail else error}", file=sys.stderr)
+        return "failed"
+    return "enrolled" if enrolled else "not enrolled"
+
+
+def cmd_sim_boot(args) -> int:
+    rules = rules_mod.load()
+    inv = inventory.collect()
+    devices = [d for d in inv.devices if d.set == "default" and args.target in (d.udid, d.name)]
+    if len(devices) != 1:
+        print(f"no simulator '{args.target}'" if not devices else f"'{args.target}' names {len(devices)} simulators; "
+              "use the udid", file=sys.stderr)
+        return 2
+    device = devices[0]
+    if not device.name.startswith((EPHEMERAL_PREFIX, *LEGACY_EPHEMERAL_PREFIXES)) and not args.force:
+        print(f"{device.name} is not a throwaway simulator; add --force to boot it", file=sys.stderr)
+        return 2
+    devicetype = inv.devicetypes.get(device.type_id)
+    enroll = rules.enroll_biometrics and not args.no_biometrics
+    if devicetype is None or not devicetype.biometric:
+        try:
+            biometrics.boot(device.udid)
+        except subprocess.CalledProcessError:
+            print(f"could not boot {device.name}", file=sys.stderr)
+            return 1
+        print(f"booted {device.name} (no Face ID or Touch ID on this model)")
+        return 0
+    outcome = _boot_and_enroll(device.udid, devicetype, enroll)
+    if outcome == "failed":
+        return 1
+    log("sim-boot", udid=device.udid, name=device.name, biometrics=outcome)
+    print(f"booted {device.name}; {_BIOMETRY[devicetype.biometric]}: {outcome}")
+    return 0
+
+
+def cmd_pools(args) -> int:
+    rules = rules_mod.load()
+    inv = inventory.collect()
+    kept = kept_builds(inv, rules)
+    for name in sorted(rules.pools):
+        print(f"{name}  (simkeep sim new --fuzz {name})")
+        for entry in rules.pools[name]:
+            target, runtime_spec = picker.parse_entry(entry)
+            try:
+                devicetype, runtime, _ = picker.resolve_target(target, runtime_spec, inv, kept)
+                print(f"  {entry:<28} {devicetype.name}, {runtime.label}")
+            except LookupError as error:
+                print(f"  {entry:<28} ({error})")
+    default = rules.ephemeral_device or "daily-phone"
+    print(f"\nDefault for `simkeep sim new`: {default}")
     return 0
 
 
@@ -595,18 +662,30 @@ def build_parser() -> argparse.ArgumentParser:
     min_ios.add_argument("value", type=int, nargs="?", help="set it (a major: 15, 17, 26); omit to show it")
     min_ios.add_argument("--keep", action="store_true", help="keep the current one; ask again in 30 days")
     min_ios.set_defaults(func=cmd_min_ios)
+    sub.add_parser("pools", help="the pools `sim new --fuzz` picks from, and today's devices").set_defaults(func=cmd_pools)
     log_cmd = sub.add_parser("log", help="what simkeep did")
     log_cmd.add_argument("-n", type=int, default=40)
     log_cmd.set_defaults(func=cmd_log)
 
     sim = sub.add_parser("sim", help="throwaway and permanent simulators").add_subparsers(dest="sim", required=True)
     new = sim.add_parser("new", help="a throwaway simulator owned by this worktree")
-    new.add_argument("--device", help="device type name (default from the rules)")
-    new.add_argument("--role", choices=rules_mod.ROLES, help="a throwaway copy of the device that fills a role")
+    which = new.add_mutually_exclusive_group()
+    which.add_argument("--device", help="a device type name or a role (default from the rules)")
+    which.add_argument("--role", choices=rules_mod.ROLES, help="a throwaway copy of the device that fills a role")
+    which.add_argument("--fuzz", nargs="?", const="phone", metavar="POOL",
+                       help="a random entry from a pool (default: phone); `simkeep pools` lists them")
+    new.add_argument("--seed", type=int, help="with --fuzz: repeat an earlier pick")
+    new.add_argument("--no-biometrics", action="store_true",
+                     help="do not boot it to enroll Face ID / Touch ID")
     new.add_argument("--runtime", help="latest | oldest | 18 | 18.5 (default latest)")
     new.add_argument("--owner", help="the worktree or folder that owns it (default: this git worktree)")
     new.add_argument("--json", action="store_true")
     new.set_defaults(func=cmd_sim_new)
+    boot = sim.add_parser("boot", help="boot a throwaway simulator and enroll Face ID / Touch ID (lost on shutdown)")
+    boot.add_argument("target", help="udid or name")
+    boot.add_argument("--no-biometrics", action="store_true", help="leave Face ID / Touch ID not enrolled")
+    boot.add_argument("--force", action="store_true", help="also boot a simulator that is not throwaway")
+    boot.set_defaults(func=cmd_sim_boot)
     rm = sim.add_parser("rm", help="delete a throwaway simulator now")
     rm.add_argument("target", help="udid or name")
     rm.add_argument("--force", action="store_true", help="also delete a simulator that is not throwaway")

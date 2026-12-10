@@ -28,6 +28,12 @@ ROLES_OLDER = ("smallest-phone", "largest-phone", "smallest-ipad", "largest-ipad
 ON_UPDATE = ("ask", "recreate", "pin")
 DOWNLOADS = ("ask", "auto")
 UNMANAGED = ("report", "delete-never-used")
+# `simkeep sim new --fuzz <pool>` picks one entry at random: a role or a device type
+# name, optionally with a runtime ("smallest-phone@18"). [pools] adds or replaces these.
+DEFAULT_POOLS: dict[str, tuple[str, ...]] = {
+    "phone": ("daily-phone", "smallest-phone", "smallest-faceid-phone", "largest-phone"),
+    "ipad": ("daily-ipad", "smallest-ipad", "largest-ipad"),
+}
 
 
 def config_dir() -> Path:
@@ -56,8 +62,10 @@ class Rules:
     permanent: tuple[Permanent, ...] = ()
     roles_latest: tuple[str, ...] = ROLES_LATEST  # on the latest kept runtime
     roles_older: tuple[str, ...] = ROLES_OLDER  # on every other kept major
-    ephemeral_device: str = ""  # empty: the device that fills the daily-phone role
+    ephemeral_device: str = ""  # a device, a role or "pool:<name>"; empty: the daily-phone role
     ephemeral_max_idle_days: float = 3
+    enroll_biometrics: bool = True  # `sim new` boots the simulator and enrolls Face ID / Touch ID
+    pools: dict[str, tuple[str, ...]] = field(default_factory=lambda: dict(DEFAULT_POOLS))
     unmanaged: str = "report"
     clone_max_age_hours: float = 24
     previews_max_idle_days: float = 7
@@ -107,6 +115,12 @@ def parse(data: dict) -> Rules:
         problems.append(f"unmanaged.policy must be one of {UNMANAGED}")
         unmanaged = "report"
     ephemeral = data.get("ephemeral", {})
+    pools = dict(DEFAULT_POOLS)
+    for name, entries in data.get("pools", {}).items():
+        if not isinstance(entries, list) or not entries or not all(isinstance(e, str) and e.strip() for e in entries):
+            problems.append(f"pools.{name} must be a non-empty list of roles or device names")
+            continue
+        pools[name] = tuple(entries)
     return Rules(
         min_major=int(runtimes.get("min_ios", runtimes.get("min_major", 17))),
         downloads=downloads,
@@ -116,6 +130,8 @@ def parse(data: dict) -> Rules:
         roles_older=tuple(r for r in older if r in ROLES),
         ephemeral_device=ephemeral.get("default_device", ""),
         ephemeral_max_idle_days=float(ephemeral.get("max_idle_days", 3)),
+        enroll_biometrics=bool(ephemeral.get("enroll_biometrics", True)),
+        pools=pools,
         unmanaged=unmanaged,
         clone_max_age_hours=float(data.get("clones", {}).get("max_age_hours", 24)),
         previews_max_idle_days=float(data.get("previews", {}).get("max_idle_days", 7)),
