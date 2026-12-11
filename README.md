@@ -51,6 +51,31 @@ uv tool install git+https://github.com/bluehouselabs/simkeep
 pipx install git+https://github.com/bluehouselabs/simkeep
 ```
 
+### Upgrade
+
+Homebrew does not refresh a tap added by URL on `brew upgrade` alone, so update first:
+
+```bash
+brew update && brew upgrade simkeep
+```
+
+uv or pipx: install again over the old copy.
+
+```bash
+uv tool install --force git+https://github.com/bluehouselabs/simkeep
+```
+
+```bash
+pipx install --force git+https://github.com/bluehouselabs/simkeep
+```
+
+`simkeep --version` shows what you have (`which simkeep` shows which install it is). Update
+the agent skill the same way it was installed: run `npx skills add bluehouselabs/simkeep`
+again (with `-g` if you installed it for every project). Your rules file carries over
+unchanged; settings added in a new version take their defaults until you set them, so
+there is no need to run `simkeep init` again. Scheduled runs use the new version on their
+next start.
+
 ## Quick start
 
 ```bash
