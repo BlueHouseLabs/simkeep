@@ -24,6 +24,9 @@ class State:
         data = data or {}
         # udid -> {"owner": path, "created": iso, "name": str}
         self.ephemeral: dict[str, dict] = data.get("ephemeral", {})
+        # returned throwaways, erased and kept for the next `sim new`:
+        # udid -> {"returned": iso, "first": iso it was first made}
+        self.spares: dict[str, dict] = data.get("spares", {})
         # runtime build -> iso time a delete left its image behind (simctl error 30)
         self.pending_reclaim: dict[str, str] = data.get("pending_reclaim", {})
         # the last plan's actions that wait for an OK: [{"id", "summary", "reason"}]
@@ -44,6 +47,7 @@ class State:
     def to_dict(self) -> dict:
         return {
             "ephemeral": self.ephemeral,
+            "spares": self.spares,
             "pending_reclaim": self.pending_reclaim,
             "pending_approval": self.pending_approval,
             "xcode_seen": self.xcode_seen,

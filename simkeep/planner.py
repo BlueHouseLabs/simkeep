@@ -80,7 +80,7 @@ class Plan:
     actions: list[Action]
     notes: list[str]
     kept_builds: set[str]
-    kinds: dict[str, str]  # udid -> permanent | role | ephemeral | unmanaged | unavailable
+    kinds: dict[str, str]  # udid -> permanent | role | ephemeral | spare | unmanaged | unavailable
     roles: list[RoleTarget]
     # runtimes in range that no installed Xcode's command line downloads: installed from Xcode's window
     by_hand: list[str] = field(default_factory=list)
@@ -377,9 +377,11 @@ def plan(
     default = [d for d in inv.devices if d.set == "default"]
     permanent_names = {p.name for p in rules.permanent}
     kinds = {d.udid: classify(d, permanent_names) for d in default}
+    kinds.update({u: "spare" for u, kind in kinds.items() if kind == "ephemeral" and u in state.spares})
     auto_deleted: set[str] = set()
 
-    def delete(device: Device, reason: str, approval: bool = False, label: str | None = None):
+    def delete(device: Device, reason: str, approval: bool = False, label: str | None = None,
+               **extra):
         if inv.in_use(device):
             notes.append(f"skipped while in use: {device.name} ({reason})")
             return
@@ -389,7 +391,7 @@ def plan(
             summary=f"delete {label or device.name}",
             reason=reason,
             needs_approval=approval,
-            args={"udid": device.udid, "set": device.set, "name": device.name},
+            args={"udid": device.udid, "set": device.set, "name": device.name, **extra},
         ))
         if not approval:
             auto_deleted.add(device.udid)
@@ -533,28 +535,52 @@ def plan(
         if device.udid not in matched:
             delete(device, "no role under the rules picks it any more")
 
-    # Throwaway simulators: gone with their worktree, or after idling.
+    def on_kept_runtime(device: Device) -> bool:
+        runtime = inv.active_runtime(device.runtime_id)
+        return runtime is None or runtime.build in kept
+
+    def give_back(device: Device, reason: str, shutdown: bool = False) -> None:
+        """Erase a throwaway nobody needs and keep it as a spare, or delete it when
+        spares are off or its runtime is going."""
+        if rules.max_spares <= 0 or not on_kept_runtime(device):
+            if not shutdown:
+                delete(device, reason)
+                return
+            actions.append(Action(
+                id=f"delete:{device.udid}",
+                kind="device_delete",
+                summary=f"shut down and delete {device.name}",
+                reason=reason,
+                args={"udid": device.udid, "set": device.set, "name": device.name, "shutdown": True},
+            ))
+            auto_deleted.add(device.udid)
+            return
+        if not shutdown and inv.in_use(device):
+            notes.append(f"skipped while in use: {device.name} ({reason})")
+            return
+        actions.append(Action(
+            id=f"return:{device.udid}",
+            kind="device_return",
+            summary=f"{'shut down, ' if shutdown else ''}erase {device.name} and keep it as a spare",
+            reason=reason,
+            args={"udid": device.udid, "name": device.name, "shutdown": shutdown,
+                  "created": state.ephemeral.get(device.udid, {}).get("created")},
+        ))
+
+    # Throwaway simulators: returned with their worktree, or after idling.
     idle_limit = timedelta(days=rules.ephemeral_max_idle_days)
     booted_limit = timedelta(hours=rules.ephemeral_max_booted_hours) if rules.ephemeral_max_booted_hours > 0 else None
     for device in default:
-        if kinds[device.udid] != "ephemeral":
+        if kinds[device.udid] not in ("ephemeral", "spare"):
             continue
         info = state.ephemeral.get(device.udid, {})
         owner = info.get("owner")
-        last = device.last_used or _parse_time(info.get("created")) or device.modified
+        # A spare handed out again keeps its old lastUsedAt, so the later of the two counts.
+        last = max((t for t in (device.last_used, _parse_time(info.get("created"))) if t), default=device.modified)
         if owner and not path_exists(owner):
-            if device.booted and device.udid not in inv.busy:
-                # Left booted by whoever made it; nothing runs on it now.
-                actions.append(Action(
-                    id=f"delete:{device.udid}",
-                    kind="device_delete",
-                    summary=f"shut down and delete {device.name}",
-                    reason=f"its worktree is gone ({owner})",
-                    args={"udid": device.udid, "set": device.set, "name": device.name, "shutdown": True},
-                ))
-                auto_deleted.add(device.udid)
-            else:
-                delete(device, f"its worktree is gone ({owner})")
+            # Left booted by whoever made it, with nothing running on it: shut down first.
+            give_back(device, f"its worktree is gone ({owner})",
+                      shutdown=device.booted and device.udid not in inv.busy)
         elif (device.booted and device.udid not in inv.busy and booted_limit and device.last_used
               and inv.now - device.last_used > booted_limit):
             # simctl's lastUsedAt is the boot time while booted. Shut down only:
@@ -568,8 +594,10 @@ def plan(
                 reason=f"booted {uptime} with nothing using it (`simkeep sim boot` brings it back)",
                 args={"udid": device.udid, "name": device.name},
             ))
+        elif kinds[device.udid] == "spare":
+            continue
         elif last and inv.now - last > idle_limit:
-            delete(device, f"unused for {_days(inv.now - last)}")
+            give_back(device, f"unused for {_days(inv.now - last)}")
         elif device.name.startswith(LEGACY_EPHEMERAL_PREFIXES):
             actions.append(Action(
                 id=f"rename:{device.udid}",
@@ -578,6 +606,21 @@ def plan(
                 reason="the naming changed",
                 args={"udid": device.udid, "name": tmp_name(device, inv)},
             ))
+
+    # Spares: at most max_spares, the ones returned last, on runtimes the rules keep.
+    def returned(device: Device) -> datetime:
+        return _parse_time(state.spares[device.udid].get("returned")) or datetime.min.replace(tzinfo=inv.now.tzinfo)
+
+    staying = 0
+    for device in sorted((d for d in default if kinds[d.udid] == "spare"), key=returned, reverse=True):
+        if not on_kept_runtime(device):
+            delete(device, "a spare on a runtime the rules no longer keep", spare=True)
+        elif inv.now - returned(device) > timedelta(days=rules.spare_max_idle_days):
+            delete(device, f"a spare nobody took for {_days(inv.now - returned(device))}", spare=True)
+        elif staying >= rules.max_spares:
+            delete(device, f"more than {rules.max_spares} spares", spare=True)
+        else:
+            staying += 1
 
     # Simulators whose runtime is gone can never run again.
     for device in default:

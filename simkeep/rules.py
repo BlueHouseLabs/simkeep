@@ -65,6 +65,8 @@ class Rules:
     ephemeral_device: str = ""  # a device, a role or "pool:<name>"; empty: the daily-phone role
     ephemeral_max_idle_days: float = 3
     ephemeral_max_booted_hours: float = 4  # shut a throwaway down after this long booted and unused; 0: never
+    max_spares: int = 12  # returned throwaways kept, erased, for the next `sim new`; 0: delete them
+    spare_max_idle_days: float = 30  # a spare nobody took for this long is deleted
     enroll_biometrics: bool = True  # `sim new` boots the simulator and enrolls Face ID / Touch ID
     pools: dict[str, tuple[str, ...]] = field(default_factory=lambda: dict(DEFAULT_POOLS))
     unmanaged: str = "report"
@@ -132,6 +134,8 @@ def parse(data: dict) -> Rules:
         ephemeral_device=ephemeral.get("default_device", ""),
         ephemeral_max_idle_days=float(ephemeral.get("max_idle_days", 3)),
         ephemeral_max_booted_hours=float(ephemeral.get("max_booted_hours", 4)),
+        max_spares=int(ephemeral.get("max_spares", 12)),
+        spare_max_idle_days=float(ephemeral.get("spare_max_idle_days", 30)),
         enroll_biometrics=bool(ephemeral.get("enroll_biometrics", True)),
         pools=pools,
         unmanaged=unmanaged,

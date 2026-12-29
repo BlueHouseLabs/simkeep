@@ -60,13 +60,16 @@ The JSON gives `udid`, `name`, `runtime`, `owner`, and ready-made targets:
 - simulator tools that take a device: pass the `udid`.
 
 Make one simulator per job and reuse it for the session. It belongs to the current git
-worktree (or `--owner <path>`) and is deleted once that folder is gone or after a few idle
-days.
+worktree (or `--owner <path>`) and is returned once that folder is gone or after a few idle
+days. simkeep often hands out an erased simulator returned earlier (`reused` in the JSON):
+it has no apps or data, like a new one.
 
 ## When your task is done: return your simulator
 
-Before your final report, run `simkeep sim rm` (no argument): it shuts down and deletes
-every throwaway simulator this worktree made. A booted simulator usually has no window,
+Before your final report, run `simkeep sim rm` (no argument): it shuts down and
+erases every throwaway simulator this worktree made, and keeps them for the next `sim new`.
+From then on the udid is not yours: another session may get the same simulator, so make
+a new one if you need one again. A booted simulator usually has no window,
 so one left running holds memory the user cannot see. Skip it only when the user asked
 you to leave the simulator for them to look at; then say so, with its name.
 

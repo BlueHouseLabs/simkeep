@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import inventory
+from . import inventory, spares
 from .planner import Action, Plan
 from .state import State, log, state_dir
 
@@ -166,9 +166,26 @@ def run_action(action: Action, plan: Plan, result: Result) -> str:
         why = _in_use({args["udid"]})
         if why:
             raise SkipAction(why)
+        if args.get("spare"):
+            taken = []
+            State.update(lambda state: taken.append(state.spares.pop(args["udid"], None)))
+            if taken == [None]:
+                raise SkipAction("handed out since")
         _delete(args["udid"], args["set"])
         result.deleted.add(args["udid"])
         return "deleted"
+    if kind == "device_return":
+        if args["udid"] in inventory.busy_udids():
+            raise SkipAction(f"{args['name']} is used by a running process")
+        if State.load().ephemeral.get(args["udid"], {}).get("created") != args["created"]:
+            raise SkipAction("returned or handed out since")
+        if args.get("shutdown"):
+            inventory.simctl("shutdown", args["udid"], check=False)
+        _snapshot.invalidate()
+        why = _in_use({args["udid"]})
+        if why:
+            raise SkipAction(why)
+        return f"now {spares.give_back(args['udid'])}"
     if kind == "device_move":
         _snapshot.invalidate()
         why = _in_use({args["old"]})
@@ -253,6 +270,9 @@ def execute(plan: Plan, approved: set[str] | None, approve_all: bool,
             gone = live_udids is not None and udid not in live_udids and udid not in result.created.values()
             if udid in result.deleted or gone:
                 state.ephemeral.pop(udid, None)
+        for udid in list(state.spares):
+            if udid in result.deleted or (live_udids is not None and udid not in live_udids):
+                state.spares.pop(udid, None)
         state.pending_reclaim.update(result.reclaim)
         for build in result.forgotten:
             state.pending_reclaim.pop(build, None)

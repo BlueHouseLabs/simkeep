@@ -38,8 +38,8 @@ older = ["smallest-phone", "largest-phone", "smallest-ipad", "largest-ipad"]
 
 [ephemeral]
 # `simkeep sim new` makes "[Tmp] <owner> (<model>)" for a script or an agent, owned by
-# the git worktree (or folder) it ran in; deleted once that folder is gone or after
-# max_idle_days unused (or, left booted, shut down and deleted once that folder is gone).
+# the git worktree (or folder) it ran in; returned once that folder is gone or after
+# max_idle_days unused (or, left booted, shut down and returned once that folder is gone).
 # default_device: a device type name, a role, "pool:<name>" for a random pick every
 # time, or "" for the daily-phone role.
 default_device = ""
@@ -47,6 +47,11 @@ max_idle_days = 3
 # A throwaway booted longer than this with nothing using it is shut down (not deleted)
 # by the next run; 0 never shuts one down.
 max_booted_hours = 4
+# A returned simulator is erased and kept as a spare ("[Tmp] spare (<model>)", about 20 MB)
+# for the next `sim new` of the same model and iOS. It keeps its udid, so tools that ask
+# once per simulator do not ask again. 0 deletes returned simulators instead.
+max_spares = 12
+spare_max_idle_days = 30  # a spare nobody took for this long is deleted
 # Boot each new one and enroll Face ID / Touch ID (`sim new --no-biometrics` skips it).
 # Enrollment is lost on shutdown: `simkeep sim boot <udid>` boots and enrolls again.
 enroll_biometrics = true

@@ -10,7 +10,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import __version__, biometrics, executor, inventory, picker, projects, rules as rules_mod
+from . import __version__, biometrics, executor, inventory, picker, projects, rules as rules_mod, spares
 from .model import (
     EPHEMERAL_PREFIX,
     LEGACY_EPHEMERAL_PREFIXES,
@@ -245,6 +245,7 @@ def cmd_status(args) -> int:
         mark = "keep" if runtime.build in p.kept_builds else "drop"
         print(f"  {mark}  {runtime.label:28} {_gb(runtime.size_bytes):>8}  {runtime.state}")
     labels = {"role": "Roles", "permanent": "Saved (permanent)", "ephemeral": "Throwaway",
+              "spare": "Spare throwaways, erased, for the next `sim new`",
               "unmanaged": "Outside your rules", "unavailable": "Unavailable (runtime gone)"}
     for kind, label in labels.items():
         devices = sorted(groups.get(kind, []), key=lambda d: d.name)
@@ -369,13 +370,14 @@ def cmd_sim_new(args) -> int:
     owner = _owner(args.owner)
     base_name = tmp_name_for(Path(owner).name, devicetype.name, role if (args.role or picked) else None)
     taken = {d.name for d in inv.devices if d.set == "default"}
-    name, n = base_name, 2
-    while name in taken:
-        name, n = f"{base_name} #{n}", n + 1
-    udid = inventory.simctl("create", name, devicetype.identifier, runtime.identifier).stdout.strip()
-    created = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    State.update(lambda s: s.ephemeral.__setitem__(udid, {"owner": owner, "created": created, "name": name}))
-    log("sim-new", udid=udid, name=name, owner=owner, **({"picked": picked} if picked else {}))
+    name = spares.free_name(base_name, taken)
+    udid = spares.claim(inv, devicetype.identifier, runtime.identifier, name, owner)
+    reused = udid is not None
+    if not reused:
+        udid = inventory.simctl("create", name, devicetype.identifier, runtime.identifier).stdout.strip()
+        created = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        State.update(lambda s: s.ephemeral.__setitem__(udid, {"owner": owner, "created": created, "name": name}))
+    log("sim-new", udid=udid, name=name, owner=owner, reused=reused, **({"picked": picked} if picked else {}))
     enroll = rules.enroll_biometrics and not args.no_biometrics
     booted = bool(enroll and devicetype.biometric)
     if booted:
@@ -392,10 +394,11 @@ def cmd_sim_new(args) -> int:
             "fastlane_device": f"{name} ({version})",
             "booted": booted and biometrics != "failed",
             "biometrics": biometrics,
+            "reused": reused,
             **({"picked": picked} if picked else {}),
         }, ensure_ascii=False))
     else:
-        print(f"{udid}  {name}  (deleted once {owner} is gone, or after "
+        print(f"{udid}  {name}  (returned once {owner} is gone, or after "
               f"{rules.ephemeral_max_idle_days:g} idle days)")
         if picked:
             print(f"picked {picked['entry']} from the {pool} pool (again: --fuzz {pool} --seed {picked['seed']})")
@@ -430,6 +433,9 @@ def cmd_sim_boot(args) -> int:
     device = devices[0]
     if not device.name.startswith((EPHEMERAL_PREFIX, *LEGACY_EPHEMERAL_PREFIXES)) and not args.force:
         print(f"{device.name} is not a throwaway simulator; add --force to boot it", file=sys.stderr)
+        return 2
+    if device.udid in State.load().spares and not args.force:
+        print(f"{device.name} was returned; `simkeep sim new` hands one out", file=sys.stderr)
         return 2
     devicetype = inv.devicetypes.get(device.type_id)
     enroll = rules.enroll_biometrics and not args.no_biometrics
@@ -468,10 +474,12 @@ def cmd_pools(args) -> int:
 
 
 def cmd_sim_rm(args) -> int:
+    rules = rules_mod.load()
+    state = State.load()
     if args.target is None:
         # Return every throwaway this worktree (or --owner) made.
         owner = _owner(args.owner)
-        devices = owned_by(inventory.devices("default"), State.load(), owner)
+        devices = owned_by(inventory.devices("default"), state, owner)
         if not devices:
             print(f"no throwaway simulators owned by {owner}")
             return 0
@@ -484,10 +492,28 @@ def cmd_sim_rm(args) -> int:
         if not device.name.startswith((EPHEMERAL_PREFIX, *LEGACY_EPHEMERAL_PREFIXES)) and not args.force:
             print(f"{device.name} is not a throwaway simulator; add --force to delete it", file=sys.stderr)
             return 2
+        # A returned simulator goes to another worktree under the same udid, so an old
+        # udid must not take it away from there.
+        holder = state.ephemeral.get(device.udid, {}).get("owner")
+        if holder and holder != _owner(args.owner) and not args.force:
+            print(f"{device.name} belongs to {holder}; add --force to return it anyway", file=sys.stderr)
+            return 2
+        if device.udid in state.spares and not args.delete:
+            print(f"{device.name} is returned already; add --delete to delete it")
+            continue
+        throwaway = device.name.startswith((EPHEMERAL_PREFIX, *LEGACY_EPHEMERAL_PREFIXES))
+        if throwaway and device.available and rules.max_spares > 0 and not args.delete:
+            try:
+                spare = spares.give_back(device.udid)
+                log("sim-return", udid=device.udid, name=device.name, spare=spare)
+                print(f"returned {device.name}: shut down, erased and kept for the next `simkeep sim new`")
+                continue
+            except subprocess.CalledProcessError as error:
+                print(f"could not erase {device.name}, deleting it: {(error.stderr or '').strip()}", file=sys.stderr)
         if device.booted:
             inventory.simctl("shutdown", device.udid, check=False)
         inventory.simctl("delete", device.udid)
-        State.update(lambda s: s.ephemeral.pop(device.udid, None))
+        State.update(lambda s: (s.ephemeral.pop(device.udid, None), s.spares.pop(device.udid, None)))
         log("sim-rm", udid=device.udid, name=device.name)
         print(f"deleted {device.name}")
     return 0
@@ -500,7 +526,7 @@ def cmd_sim_ls(args) -> int:
         if device.set != "default":
             continue
         kind = p.kinds[device.udid]
-        if kind not in ("permanent", "role", "ephemeral") and not args.all and not args.booted:
+        if kind not in ("permanent", "role", "ephemeral", "spare") and not args.all and not args.booted:
             continue
         if args.booted and not device.booted:
             continue
@@ -524,7 +550,7 @@ def cmd_sim_ls(args) -> int:
             up = f"up {_hours(inv.now - device.last_used)}" if device.last_used else ""
             owner = f"  owner {row['owner']}" if row["owner"] else ""
             print(f"  {row['kind']:10} {row['udid']}  {row['name']:60} {up}{owner}")
-        print("\nReturn a throwaway with `simkeep sim rm <udid>` (shut down and deleted); "
+        print("\nReturn a throwaway with `simkeep sim rm <udid> --force` (shut down and erased); "
               "`xcrun simctl shutdown <udid>` stops any simulator.")
         return 0
     for row in sorted(rows, key=lambda r: (r["kind"], r["name"])):
@@ -728,10 +754,11 @@ def build_parser() -> argparse.ArgumentParser:
     boot.add_argument("--no-biometrics", action="store_true", help="leave Face ID / Touch ID not enrolled")
     boot.add_argument("--force", action="store_true", help="also boot a simulator that is not throwaway")
     boot.set_defaults(func=cmd_sim_boot)
-    rm = sim.add_parser("rm", help="return (shut down and delete) a throwaway simulator; no argument: all this worktree's")
+    rm = sim.add_parser("rm", help="return (shut down and erase, for reuse) a throwaway simulator; no argument: all this worktree's")
     rm.add_argument("target", nargs="?", help="udid or name; omit to return every throwaway this worktree made")
     rm.add_argument("--owner", help="with no target: the worktree or folder whose throwaways to return")
-    rm.add_argument("--force", action="store_true", help="also delete a simulator that is not throwaway")
+    rm.add_argument("--force", action="store_true", help="also return another worktree's, or delete a simulator that is not throwaway")
+    rm.add_argument("--delete", action="store_true", help="delete it instead of keeping it for the next `sim new`")
     rm.set_defaults(func=cmd_sim_rm)
     ls = sim.add_parser("ls", help="managed simulators (--booted: only the running ones)")
     ls.add_argument("--all", action="store_true", help="include simulators outside the rules")
