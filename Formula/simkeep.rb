@@ -1,8 +1,8 @@
 class Simkeep < Formula
   desc "Keeps a Mac's iOS simulator runtimes and simulators the way a rules file says"
   homepage "https://github.com/bluehouselabs/simkeep"
-  url "https://github.com/bluehouselabs/simkeep/archive/refs/tags/v0.2.0.tar.gz"
-  sha256 "d45bded7ee1c9314c0c859e592db5c8cbc0b419289ae57e93bcc344c00dd9377"
+  url "https://github.com/bluehouselabs/simkeep/archive/refs/tags/v0.3.0.tar.gz"
+  sha256 "3b3434288f55ba647dfc091743e2b1e1c285db75790c20f54bb7d0159fa9ceaf"
   license "MIT"
   head "https://github.com/bluehouselabs/simkeep.git", branch: "main"
 
